@@ -231,3 +231,127 @@ Someday, Maybe
     - See my notes on my text oreinted web experiment, yaml2webform.go
     - Forms could be render into the htdocs auto-magically saving development effort
     - The same forms could then be used server side for validation based on descriptors and JavaScript converted to WASM code
+
+## GitHub
+
+- [ ] issue #137 v3 dataset planning
+      It'd be nice to do another major release with these properties.
+
+          - YAML input/output support for storing object or retrieving objects in our dataset collections
+          - libdataset should be implemented as a WASM module for integration with other languages in addition to shared C libraries
+          - Simplify the sql storage module, cleanup interfaces
+          - Allow dataset collections to include TypeScript and WASM modules for a crates like experience of collection as website
+- [ ] issue #140 datasetd should include url parameters in request log
+      To make the log more useful for debugging the url parameters should be logged along with the url path, user agent, etc.
+- [ ] issue #151 Simplified attachments for v3
+      As part of v3 I think attachments should conform to the RO-crates/OCFL approach. They should be in a directory called `data` inside the collection's root directory.  They should support versioning using a OCFL directory structure augmented by a dedicated SQLite3 database (to limit the problem of finding the most recent version). Versioning with by via a single increasing integer value. Under the version directory will be a tuple tree (pairtree) holding the attachments associated with a key. 
+
+      The JSON API needs to support his new disk layout and retrieval.
+
+      Versioning should be automatic and follow the approach taken with versioning of dataset JSON objects. The JSON API should work with the "file" input type and continue to follow v3 orientation of read/write as opposed to REST operations. 
+- [ ] issue #157 SQL in query should support SQL comments
+      It looks like the held in the YAML config file defining the query gets concatenated into a single string. This means you can't use a SQL comment. The work around is to use a YAML comment but that is not idea. If I have the following for a query it should work.
+
+      ~~~sql
+           -- a SQL select stmt follows
+           select count(*) from tms;
+      ~~~
+
+      It should not be transforms into `-- a SQL select stmt follows select count(*) from tms;`.
+
+      Work around is to use a YAML comment character on the line.
+
+      ~~~sql
+          # -- a SQL select stmt follows
+          select count(*) from tms;
+      ~~~
+- [ ] issue #165 Project needs to provide a TypeScript/JavaScript object for integrating query support for collections in datasetd
+      The PageFind PagefindUI object shows an interesting opportunity for an application API wrapper for running datasetd queries. It needs to allow for fielded search not just a simple autocomplete style search box. It would need to work generally with any query defined in the datasetd's app YAML for each collection exposed in datasetd. 
+
+      The object should be developed in TypeScript but also provide a compiled version in JavaScript. Ideally it would run well in both browser and Deno run times.
+
+      The would make developing Web UI easier for datasetd based web applications.
+- [ ] issue #168 v2.5.0 planning
+      This issue tracks the ideas I want to capture before starting the v2.5 release series.
+- [ ] issue #169 datasetd drops TCP connection mid-response for parameterized queries on large collections (LIKE query over JSON array)
+      When a named query uses LIKE ? inside a json_each subquery and the result set is large or the query takes several seconds, datasetd appears to write the HTTP 200 response header and  then close the TCP connection before finishing the response body. The client receives TypeError: error reading a body from connection when calling response.json().                      
+
+      The same query with a status filter (fewer rows returned) completes successfully on the same connection.                                                                                 
+
+      YAML configuration (minimal reproduction)                                                                                                                                                
+
+      ~~~yaml                                                                                                                                                                                         
+        - dataset: rdm_review_queue.ds                                                                                                                                                           
+          query:                                                                                                                                                                               
+            by_name: |
+              select src
+              from rdm_review_queue                                                                                                                                                              
+              where exists (
+                  select 1                                                                                                                                                                       
+                  from json_each(src, '$.creators')                                                                                                                                            
+                  where json_extract(value, '$.person_or_org.name') like ?
+              )
+              order by created desc
+      ~~~
+
+      Steps to reproduce  (discovered in the COLD project)
+
+          # Start datasetd with the above config, then:
+
+      ~~~shell
+        curl -X POST http://localhost:8112/api/rdm_review_queue.ds/query/by_name/q \                                                                                                           
+          -H "Content-Type: application/json" \                                                                                                                                                  
+          -d '{"q": "Newman%"}'
+      ~~~
+
+      With a large collection (hundreds of records) this returns HTTP 200 headers but the connection closes before the body is complete.                                                       
+
+      ~~~                                                                                                                                                                                          
+        datasetd debug log (relevant excerpt)                                                                                                                                                    
+
+        2026/04/21 15:06:30 Request: POST Path: /api/rdm_review_queue.ds/query/by_name/q                                                                                                         
+        2026/04/21 15:06:30 DEBUG qParams -> [Newman%]                                                                                                                                           
+        SQL: select src                                                                                                                                                                          
+        from rdm_review_queue                                                                                                                                                                    
+        where exists (                                                                                                                                                                           
+            select 1    
+            from json_each(src, '$.creators')
+            where json_extract(value, '$.person_or_org.name') like ?
+        )                                                                                                                                                                                        
+        order by created desc
+       ~~~
+
+      use params true
+
+          # — 6 seconds pass, no further log entry for this request —
+
+          # — next request on the same keep-alive connection then fails —                                                                                                                          
+
+      Client error (Deno/TypeScript)                                                                                                                                                           
+
+      TypeError: error reading a body from connection
+
+      ~~~
+            at async readableStreamCollectIntoUint8Array (ext:deno_web/06_streams.js:1130:19)                                                                                                    
+            at async consumeBody (ext:deno_fetch/22_body.js:268:9)
+      ~~~                                                                                                                                                                                    
+
+      Expected behavior                                                                                                                                                                       
+
+      datasetd returns a complete JSON array as the response body (or a well-formed error JSON with a non-2xx status code if it cannot complete the query).                                    
+
+      Observed behavior
+
+      HTTP 200 is sent, but the TCP connection is dropped before the body is delivered, leaving the client with an unreadable response.                                                        
+
+      Notes                                                                                                                                                                                    
+
+          - A nearly identical query (review_queue_by_name) that adds AND src->>'status' = 'submitted' succeeds. The filtered query returns fewer rows.                                            
+          - The issue is reproducible on an HTTP keep-alive connection that has already served several successful requests (same RemoteAddr across multiple requests in the log).
+          - Workaround in the calling application: wrap response.json() in a try/catch and treat the TypeError as a server error.                                                                  
+- [ ] issue #170 Issues discovered while testing content dashboard
+      I tried to test the app by setting some values in the frontend but ran into some background save issues traced back to validate being set to true.
+
+          1. It treated every field as required, even though the yaml sets most to not required.
+          2. Dropdown-type field failed no matter what value I put in. I switched the field from type: select to type: text instead, and it works fine now.
+          3. I tried saving a new record, since the app uses update I thought it would insert if it didn't exist. Nothing was saved but also no error message was given. I updated to "create" and it worked.
