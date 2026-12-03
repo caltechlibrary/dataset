@@ -13,6 +13,25 @@ D
 Bugs
 ----
 
+- [ ] `X-Validation-Errors` header is not safe for non-ASCII, and the docs describe a different format
+      than the code sends. Found 2026-12-02 reading `datasetd` against `wsfn/DR-0005` (header encoding;
+      the original bug was COLD issue #85). **To resolve after further investigation; not yet measured
+      against a running `datasetd`.** To look at:
+      - `FormatValidationErrors` (`validation.go`) joins each error's `Path` and `Message` with `; `
+        and the three call sites in `api_routes.go` (lines 577, 646, 906) put the result in the header
+        as is. `Path` comes from the record's own field names, so a field named `título` goes out as raw
+        UTF-8, which a browser reads as ISO-8859-1. Messages from the model (`fe.Message`) may carry
+        values too; not read.
+      - Content in a header is usually URL-encoded. Candidate: percent-encode everything outside
+        printable ASCII and `%` itself, so the header stays readable and `decodeURIComponent` reverses
+        it; the full UTF-8 error list is in the response body.
+      - **The docs disagree with the code.** `helptext.go` (lines 478, 761), `docs/datasetd_api.5.md`
+        and `docs/datasetd_yaml.5.md` say the header "contains a JSON array of validation error objects,
+        each with path, message, and type fields"; the code sends `path: message; path: message`. Decide
+        which is right, check what clients (`ts_dataset`, COLD) parse, and correct the docs.
+      - The same pass should look at the redirects (Go's `http.Redirect`) for the same class of bug.
+      - Needs a `dataset` decision record before the change (see `wsfn/DR-0005`).
+
 - [ ] A failed `query` is indistinguishable from an empty result, end to end.
       **Server half done in v2.5.2** (reasons in the body, `[]` documented in `datasetd_api.5.md`, and
       `strict_status`). Note the "fourth argument" below is really `errorRedirect`, the fifth parameter; the
